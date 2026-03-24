@@ -36,6 +36,13 @@ class OrderAssignmentSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class DueOfferBatchSnapshot:
+    order_id: UUID
+    dispatch_batch_no: int
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class OfferCreation:
     order_id: UUID
     master_profile_id: UUID
@@ -58,7 +65,6 @@ class DispatchBatchCommand:
     order_id: UUID
     batch_size: int = 10
     offered_at: datetime | None = None
-    expires_at: datetime | None = None
     actor_type: str = "system"
     actor_ref: str | None = None
     event_payload: Mapping[str, Any] | None = None
@@ -78,7 +84,6 @@ class AcceptOfferCommand:
     offer_id: UUID
     master_profile_id: UUID
     accepted_at: datetime
-    next_master_action_due_at: datetime
     actor_type: str = "master"
     actor_ref: str | None = None
     event_payload: Mapping[str, Any] | None = None
@@ -106,6 +111,24 @@ class RevokeAssignmentCommand:
 class RevokeAssignmentResult:
     order: OrderSnapshot
     assignment: OrderAssignmentSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessDueOfferExpiriesCommand:
+    processed_at: datetime | None = None
+    limit: int = 50
+    batch_size: int = 10
+    actor_type: str = "system"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessDueOfferExpiriesResult:
+    processed_batches: int
+    skipped_batches: int
+    expired_order_ids: tuple[UUID, ...] = ()
+    redispatched_order_ids: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

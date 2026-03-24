@@ -1,0 +1,1 @@
+"""Admin query package."""

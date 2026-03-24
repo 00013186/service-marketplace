@@ -7,8 +7,10 @@ from typing import Protocol
 from service_marketplace.db.uow import UnitOfWork
 from service_marketplace.modules.reviews.application.dto import (
     EditReviewCommand,
+    ModerateReviewCommand,
     RebuildPublicRatingCommand,
     RebuildPublicRatingResult,
+    ReviewModerationResult,
     ReviewMutationResult,
     SubmitReviewCommand,
 )
@@ -29,6 +31,14 @@ class ReviewsPublicService(Protocol):
         *,
         uow: UnitOfWork | None = None,
     ) -> ReviewMutationResult:
+        ...
+
+    def moderate_review(
+        self,
+        command: ModerateReviewCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> ReviewModerationResult:
         ...
 
     def rebuild_public_rating(

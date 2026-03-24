@@ -1,4 +1,4 @@
-﻿"""Public orders service contracts for cross-module use."""
+"""Public orders service contracts for cross-module use."""
 
 from __future__ import annotations
 
@@ -8,7 +8,12 @@ from uuid import UUID
 from service_marketplace.db.uow import UnitOfWork
 from service_marketplace.modules.orders.application.dto import (
     AssignMasterCommand,
+    CancelOrderCommand,
     CompleteOrderCommand,
+    CreateOrderCommand,
+    ExpireOrderCommand,
+    ForceCancelOrderCommand,
+    ForceReopenOrderCommand,
     OpenOrderForOffersCommand,
     OrderSnapshot,
     RecordMasterActivityCommand,
@@ -16,7 +21,6 @@ from service_marketplace.modules.orders.application.dto import (
     RequestClientConfirmationCommand,
     StartInProgressCommand,
 )
-from service_marketplace.modules.orders.domain.enums import OrderStatus
 
 
 class OrdersPublicService(Protocol):
@@ -25,6 +29,14 @@ class OrdersPublicService(Protocol):
         order_id: UUID,
         *,
         for_update: bool = False,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        ...
+
+    def create_order(
+        self,
+        command: CreateOrderCommand,
+        *,
         uow: UnitOfWork | None = None,
     ) -> OrderSnapshot:
         ...
@@ -77,9 +89,41 @@ class OrdersPublicService(Protocol):
     ) -> OrderSnapshot:
         ...
 
+    def expire_order(
+        self,
+        command: ExpireOrderCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        ...
+
     def reopen_after_assignment_revocation(
         self,
         command: ReopenAfterRevocationCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        ...
+
+    def cancel_order(
+        self,
+        command: CancelOrderCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        ...
+
+    def force_cancel_order(
+        self,
+        command: ForceCancelOrderCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        ...
+
+    def force_reopen_order(
+        self,
+        command: ForceReopenOrderCommand,
         *,
         uow: UnitOfWork | None = None,
     ) -> OrderSnapshot:

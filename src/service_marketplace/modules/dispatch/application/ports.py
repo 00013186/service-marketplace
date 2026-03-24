@@ -1,4 +1,4 @@
-﻿"""Dispatch application dependency ports."""
+"""Dispatch application dependency ports."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from uuid import UUID
 from service_marketplace.db.uow import UnitOfWork, UnitOfWorkFactory
 from service_marketplace.modules.dispatch.application.dto import (
     AssignmentCreation,
+    DueOfferBatchSnapshot,
     OrderAssignmentSnapshot,
     OrderOfferSnapshot,
     OfferCreation,
@@ -74,6 +75,26 @@ class OfferStorePort(Protocol):
     ) -> None:
         ...
 
+    def list_due_batches(
+        self,
+        uow: UnitOfWork | None,
+        *,
+        due_before: datetime,
+        limit: int,
+    ) -> tuple[DueOfferBatchSnapshot, ...]:
+        ...
+
+    def expire_due_batch(
+        self,
+        uow: UnitOfWork,
+        *,
+        order_id: UUID,
+        dispatch_batch_no: int,
+        due_before: datetime,
+        expired_at: datetime,
+    ) -> tuple[OrderOfferSnapshot, ...]:
+        ...
+
 
 class AssignmentStorePort(Protocol):
     def get_active_by_order(
@@ -105,6 +126,26 @@ class AssignmentStorePort(Protocol):
         revoked_at: datetime,
         revoked_reason: str,
     ) -> OrderAssignmentSnapshot:
+        ...
+
+
+class AssignmentDeadlinePort(Protocol):
+    def resolve_next_master_action_due_at(
+        self,
+        *,
+        accepted_at: datetime,
+        uow: UnitOfWork | None = None,
+    ) -> datetime:
+        ...
+
+
+class OfferExpiryPolicyPort(Protocol):
+    def resolve_offer_expires_at(
+        self,
+        *,
+        offered_at: datetime,
+        uow: UnitOfWork | None = None,
+    ) -> datetime:
         ...
 
 

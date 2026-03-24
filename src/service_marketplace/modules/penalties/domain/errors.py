@@ -27,3 +27,11 @@ class PenaltyEventConflictError(StateConflictError):
 
 class PenaltyTargetMismatchError(StateConflictError):
     """Raised when a penalty target no longer matches the current order or assignment state."""
+
+
+class PenaltyEventNotFoundError(NotFoundError):
+    """Raised when a penalty event cannot be found."""
+
+
+class PenaltyAlreadyWaivedError(StateConflictError):
+    """Raised when a penalty waiver is attempted more than once."""

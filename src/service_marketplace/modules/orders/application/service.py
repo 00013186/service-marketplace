@@ -1,4 +1,4 @@
-﻿"""Orders application service foundation."""
+"""Orders application service foundation."""
 
 from __future__ import annotations
 
@@ -15,6 +15,9 @@ from service_marketplace.modules.orders.application.dto import (
     CancelOrderCommand,
     CompleteOrderCommand,
     CreateOrderCommand,
+    ExpireOrderCommand,
+    ForceCancelOrderCommand,
+    ForceReopenOrderCommand,
     OpenOrderForOffersCommand,
     OrderEventRecord,
     OrderSnapshot,
@@ -30,6 +33,10 @@ from service_marketplace.modules.orders.application.ports import (
     OrdersUnitOfWorkFactory,
     OrderStorePort,
     OutboundEventPort,
+)
+from service_marketplace.modules.orders.domain.admin_override_policy import (
+    assert_force_cancel_allowed,
+    assert_force_reopen_allowed,
 )
 from service_marketplace.modules.orders.domain.enums import OrderStatus
 from service_marketplace.modules.orders.domain.errors import OrderMasterMismatchError, OrderNotFoundError
@@ -231,6 +238,19 @@ class OrdersService:
             uow=uow,
         )
 
+    def expire_order(self, command: ExpireOrderCommand, *, uow: UnitOfWork | None = None) -> OrderSnapshot:
+        return self._transition_order(
+            order_id=command.order_id,
+            target_status=OrderStatus.EXPIRED,
+            occurred_at=command.expired_at,
+            actor_type=command.actor_type,
+            actor_ref=command.actor_ref,
+            event_type="order_expired",
+            payload=command.event_payload,
+            clear_deadlines=True,
+            uow=uow,
+        )
+
     def reopen_after_assignment_revocation(
         self,
         command: ReopenAfterRevocationCommand,
@@ -265,6 +285,94 @@ class OrdersService:
             canceled_at=command.canceled_at,
             uow=uow,
         )
+
+    def force_cancel_order(
+        self,
+        command: ForceCancelOrderCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        def operation(active_uow: UnitOfWork) -> OrderSnapshot:
+            order = self.get_order(command.order_id, for_update=True, uow=active_uow)
+            assert_force_cancel_allowed(order.status)
+            payload = {"reason": command.reason}
+            if command.event_payload:
+                payload.update(dict(command.event_payload))
+            updated_order = replace(
+                order,
+                status=OrderStatus.CANCELED,
+                assigned_master_profile_id=None,
+                last_meaningful_master_action_at=None,
+                next_master_action_due_at=None,
+                canceled_at=command.canceled_at,
+                updated_at=command.canceled_at,
+            )
+            self._order_store.save(active_uow, updated_order)
+            self._append_event(
+                active_uow,
+                OrderEventRecord(
+                    order_id=updated_order.id,
+                    event_type="order_force_canceled",
+                    actor_type=command.actor_type,
+                    actor_ref=command.actor_ref,
+                    payload=payload,
+                    occurred_at=command.canceled_at,
+                ),
+            )
+            self._write_audit(
+                active_uow,
+                event_name="order_force_canceled",
+                order=updated_order,
+                actor_type=command.actor_type,
+                actor_ref=command.actor_ref,
+                payload=payload,
+            )
+            return updated_order
+
+        return self._run_in_uow(operation, uow=uow)
+
+    def force_reopen_order(
+        self,
+        command: ForceReopenOrderCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> OrderSnapshot:
+        def operation(active_uow: UnitOfWork) -> OrderSnapshot:
+            order = self.get_order(command.order_id, for_update=True, uow=active_uow)
+            assert_force_reopen_allowed(order.status)
+            payload = dict(command.event_payload or {})
+            updated_order = replace(
+                order,
+                status=OrderStatus.OPEN_FOR_OFFERS,
+                assigned_master_profile_id=None,
+                last_meaningful_master_action_at=None,
+                next_master_action_due_at=None,
+                canceled_at=None,
+                updated_at=command.reopened_at,
+            )
+            self._order_store.save(active_uow, updated_order)
+            self._append_event(
+                active_uow,
+                OrderEventRecord(
+                    order_id=updated_order.id,
+                    event_type="order_force_reopened",
+                    actor_type=command.actor_type,
+                    actor_ref=command.actor_ref,
+                    payload=payload,
+                    occurred_at=command.reopened_at,
+                ),
+            )
+            self._write_audit(
+                active_uow,
+                event_name="order_force_reopened",
+                order=updated_order,
+                actor_type=command.actor_type,
+                actor_ref=command.actor_ref,
+                payload=payload,
+            )
+            return updated_order
+
+        return self._run_in_uow(operation, uow=uow)
 
     def _transition_from_assigned_master(
         self,

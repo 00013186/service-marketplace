@@ -1,8 +1,9 @@
-﻿"""Dispatch application service foundation."""
+"""Dispatch application service foundation."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from uuid import UUID
 
 from service_marketplace.common.clock import Clock
 from service_marketplace.db.uow import UnitOfWork
@@ -13,16 +14,22 @@ from service_marketplace.modules.dispatch.application.dto import (
     AssignmentCreation,
     DispatchBatchCommand,
     DispatchBatchResult,
+    DueOfferBatchSnapshot,
     OrderAssignmentSnapshot,
     OfferCreation,
+    OutboundDispatchEvent,
+    ProcessDueOfferExpiriesCommand,
+    ProcessDueOfferExpiriesResult,
     RevokeAssignmentCommand,
     RevokeAssignmentResult,
 )
 from service_marketplace.modules.dispatch.application.ports import (
+    AssignmentDeadlinePort,
     AssignmentStorePort,
     AuditPort,
     DispatchUnitOfWorkFactory,
     EligibleMasterReaderPort,
+    OfferExpiryPolicyPort,
     OfferStorePort,
     OrdersServicePort,
     OutboundEventPort,
@@ -37,7 +44,7 @@ from service_marketplace.modules.dispatch.domain.errors import (
     OfferNotAvailableError,
 )
 from service_marketplace.modules.dispatch.domain.ranking import rank_candidates
-from service_marketplace.modules.orders.public import AssignMasterCommand, ReopenAfterRevocationCommand
+from service_marketplace.modules.orders.public import AssignMasterCommand, ExpireOrderCommand, ReopenAfterRevocationCommand
 
 
 class DispatchService:
@@ -48,6 +55,8 @@ class DispatchService:
         candidate_reader: EligibleMasterReaderPort,
         offer_store: OfferStorePort,
         assignment_store: AssignmentStorePort,
+        assignment_deadline_port: AssignmentDeadlinePort,
+        offer_expiry_policy_port: OfferExpiryPolicyPort,
         audit_port: AuditPort,
         outbound_event_port: OutboundEventPort,
         uow_factory: DispatchUnitOfWorkFactory,
@@ -58,6 +67,8 @@ class DispatchService:
         self._candidate_reader = candidate_reader
         self._offer_store = offer_store
         self._assignment_store = assignment_store
+        self._assignment_deadline_port = assignment_deadline_port
+        self._offer_expiry_policy_port = offer_expiry_policy_port
         self._audit_port = audit_port
         self._outbound_event_port = outbound_event_port
         self._uow_factory = uow_factory
@@ -79,6 +90,40 @@ class DispatchService:
         uow: UnitOfWork | None = None,
     ) -> DispatchBatchResult:
         return self._dispatch_batch(command, uow=uow)
+
+    def process_due_offer_expiries(
+        self,
+        command: ProcessDueOfferExpiriesCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> ProcessDueOfferExpiriesResult:
+        processed_at = command.processed_at or self._clock.now()
+        due_batches = self._offer_store.list_due_batches(uow, due_before=processed_at, limit=command.limit)
+        skipped_batches = 0
+        expired_order_ids: list[UUID] = []
+        redispatched_order_ids: list[UUID] = []
+        for batch in due_batches:
+            outcome = self._expire_due_batch(
+                batch,
+                processed_at=processed_at,
+                batch_size=command.batch_size,
+                actor_type=command.actor_type,
+                actor_ref=command.actor_ref,
+                event_payload=command.event_payload,
+                uow=uow,
+            )
+            if outcome == "skipped":
+                skipped_batches += 1
+            elif outcome == "expired":
+                expired_order_ids.append(batch.order_id)
+            elif outcome == "redispatched":
+                redispatched_order_ids.append(batch.order_id)
+        return ProcessDueOfferExpiriesResult(
+            processed_batches=len(due_batches),
+            skipped_batches=skipped_batches,
+            expired_order_ids=tuple(expired_order_ids),
+            redispatched_order_ids=tuple(redispatched_order_ids),
+        )
 
     def get_active_assignment(
         self,
@@ -145,6 +190,11 @@ class DispatchService:
                     f"Master {command.master_profile_id} is not eligible for order {command.order_id}."
                 )
 
+            next_master_action_due_at = self._assignment_deadline_port.resolve_next_master_action_due_at(
+                accepted_at=command.accepted_at,
+                uow=active_uow,
+            )
+
             assignment = self._assignment_store.create(
                 active_uow,
                 AssignmentCreation(
@@ -164,7 +214,7 @@ class DispatchService:
                     order_id=command.order_id,
                     master_profile_id=command.master_profile_id,
                     assigned_at=command.accepted_at,
-                    next_master_action_due_at=command.next_master_action_due_at,
+                    next_master_action_due_at=next_master_action_due_at,
                     actor_type=command.actor_type,
                     actor_ref=command.actor_ref,
                     event_payload=command.event_payload,
@@ -275,7 +325,10 @@ class DispatchService:
 
             batch_no = self._offer_store.next_batch_no(active_uow, command.order_id)
             offered_at = command.offered_at or self._clock.now()
-            expires_at = command.expires_at or offered_at
+            expires_at = self._offer_expiry_policy_port.resolve_offer_expires_at(
+                offered_at=offered_at,
+                uow=active_uow,
+            )
             offers = self._offer_store.create_offers(
                 active_uow,
                 tuple(
@@ -298,12 +351,90 @@ class DispatchService:
                 actor_ref=command.actor_ref,
                 payload=command.event_payload,
             )
+            for offer in offers:
+                self._outbound_event_port.enqueue(
+                    active_uow,
+                    OutboundDispatchEvent(
+                        event_type="dispatch.offer_created",
+                        aggregate_type="dispatch_offer",
+                        channel="telegram",
+                        recipient_ref=f"master_profile:{offer.master_profile_id}",
+                        aggregate_id=offer.id,
+                        payload={"order_id": str(command.order_id)},
+                    ),
+                )
             return DispatchBatchResult(
                 order_id=command.order_id,
                 batch_no=batch_no,
                 selected_candidates=selected,
                 offers=offers,
             )
+
+        return self._run_in_uow(operation, uow=uow)
+
+    def _expire_due_batch(
+        self,
+        batch: DueOfferBatchSnapshot,
+        *,
+        processed_at,
+        batch_size: int,
+        actor_type: str,
+        actor_ref: str | None,
+        event_payload,
+        uow: UnitOfWork | None,
+    ) -> str:
+        def operation(active_uow: UnitOfWork) -> str:
+            order = self._orders_service.get_order(batch.order_id, for_update=True, uow=active_uow)
+            if order.status.value != self._acceptance_contract.required_order_status:
+                return "skipped"
+            expired_offers = self._offer_store.expire_due_batch(
+                active_uow,
+                order_id=batch.order_id,
+                dispatch_batch_no=batch.dispatch_batch_no,
+                due_before=processed_at,
+                expired_at=processed_at,
+            )
+            if not expired_offers:
+                return "skipped"
+            payload = {
+                "dispatch_batch_no": batch.dispatch_batch_no,
+                "expired_offer_count": len(expired_offers),
+                **dict(event_payload or {}),
+            }
+            self._audit_port.write(
+                active_uow,
+                event_name="dispatch_batch_expired",
+                aggregate_type="dispatch",
+                aggregate_id=batch.order_id,
+                actor_type=actor_type,
+                actor_ref=actor_ref,
+                payload=payload,
+            )
+            try:
+                self._dispatch_batch(
+                    DispatchBatchCommand(
+                        order_id=batch.order_id,
+                        batch_size=batch_size,
+                        offered_at=processed_at,
+                        actor_type=actor_type,
+                        actor_ref=actor_ref,
+                        event_payload=event_payload,
+                    ),
+                    uow=active_uow,
+                )
+            except NoEligibleMastersError:
+                self._orders_service.expire_order(
+                    ExpireOrderCommand(
+                        order_id=batch.order_id,
+                        expired_at=processed_at,
+                        actor_type=actor_type,
+                        actor_ref=actor_ref,
+                        event_payload=payload,
+                    ),
+                    uow=active_uow,
+                )
+                return "expired"
+            return "redispatched"
 
         return self._run_in_uow(operation, uow=uow)
 
@@ -319,6 +450,3 @@ class DispatchService:
                 raise
             active_uow.commit()
             return result
-
-
-

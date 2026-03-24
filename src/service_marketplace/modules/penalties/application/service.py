@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable, TypeVar
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from service_marketplace.common.clock import Clock, SystemClock
 from service_marketplace.db.uow import UnitOfWork
@@ -16,8 +16,12 @@ from service_marketplace.modules.penalties.application.dto import (
     OutboundPenaltyEvent,
     PenaltyEventSnapshot,
     PenaltyRuleSnapshot,
+    ProcessDueInactivityPenaltiesCommand,
+    ProcessDueInactivityPenaltiesResult,
     ResolvePenaltyRuleCommand,
     ResolvePenaltyRuleResult,
+    WaivePenaltyCommand,
+    WaivePenaltyResult,
 )
 from service_marketplace.modules.penalties.application.penalty_application_contract import (
     DEFAULT_PENALTY_APPLICATION_CONTRACT,
@@ -26,6 +30,7 @@ from service_marketplace.modules.penalties.application.penalty_application_contr
 from service_marketplace.modules.penalties.application.ports import (
     AuditPort,
     DispatchServicePort,
+    InactivityPenaltyTargetReaderPort,
     OrdersServicePort,
     OutboundEventPort,
     PenaltiesUnitOfWorkFactory,
@@ -34,7 +39,9 @@ from service_marketplace.modules.penalties.application.ports import (
     ReliabilityServicePort,
 )
 from service_marketplace.modules.penalties.domain.errors import (
+    PenaltyAlreadyWaivedError,
     PenaltyEventConflictError,
+    PenaltyEventNotFoundError,
     PenaltyRuleNotFoundError,
     PenaltyTargetMismatchError,
 )
@@ -56,6 +63,7 @@ class PenaltiesService:
         *,
         rule_store: PenaltyRuleStorePort,
         penalty_event_store: PenaltyEventStorePort,
+        inactivity_target_reader: InactivityPenaltyTargetReaderPort,
         orders_service: OrdersServicePort,
         dispatch_service: DispatchServicePort,
         reliability_service: ReliabilityServicePort,
@@ -67,6 +75,7 @@ class PenaltiesService:
     ) -> None:
         self._rule_store = rule_store
         self._penalty_event_store = penalty_event_store
+        self._inactivity_target_reader = inactivity_target_reader
         self._orders_service = orders_service
         self._dispatch_service = dispatch_service
         self._reliability_service = reliability_service
@@ -130,6 +139,9 @@ class PenaltiesService:
                 active_uow,
                 OutboundPenaltyEvent(
                     event_type="penalty.applied",
+                    aggregate_type="penalty_event",
+                    channel="telegram",
+                    recipient_ref=f"master_profile:{penalty_event.master_profile_id}",
                     aggregate_id=penalty_event.id,
                     payload={"order_id": str(command.order_id), "rule_code": resolved_rule.rule_code},
                 ),
@@ -145,7 +157,7 @@ class PenaltiesService:
         uow: UnitOfWork | None = None,
     ) -> ApplyInactivityPenaltyResult:
         def operation(active_uow: UnitOfWork) -> ApplyInactivityPenaltyResult:
-            resolved_rule = self._resolve_rule(active_uow, command.rule_code)
+            resolved_rule = self._resolve_single_inactivity_rule(active_uow)
             if self._contract.require_inactivity_rule_to_revoke_assignment or self._contract.require_inactivity_rule_to_reopen_order:
                 require_inactivity_side_effects(resolved_rule)
             order = self._orders_service.get_order(
@@ -215,6 +227,9 @@ class PenaltiesService:
                 active_uow,
                 OutboundPenaltyEvent(
                     event_type="penalty.inactivity_applied",
+                    aggregate_type="penalty_event",
+                    channel="telegram",
+                    recipient_ref=f"master_profile:{penalty_event.master_profile_id}",
                     aggregate_id=penalty_event.id,
                     payload={"order_id": str(command.order_id), "rule_code": resolved_rule.rule_code},
                 ),
@@ -227,10 +242,103 @@ class PenaltiesService:
 
         return self._run_in_uow(uow, operation)
 
+    def process_due_inactivity_penalties(
+        self,
+        command: ProcessDueInactivityPenaltiesCommand,
+    ) -> ProcessDueInactivityPenaltiesResult:
+        processed_at = command.processed_at or self._clock.now()
+        targets = self._inactivity_target_reader.list_due_targets(
+            None,
+            due_before=processed_at,
+            limit=command.limit,
+        )
+        penalty_event_ids: list[UUID] = []
+        skipped_count = 0
+        for target in targets:
+            try:
+                result = self.apply_inactivity_penalty(
+                    ApplyInactivityPenaltyCommand(
+                        order_id=target.order_id,
+                        assignment_id=target.assignment_id,
+                        applied_at=processed_at,
+                        actor_type=command.actor_type,
+                        actor_ref=command.actor_ref,
+                        event_payload=command.event_payload,
+                    )
+                )
+            except (PenaltyEventConflictError, PenaltyTargetMismatchError):
+                skipped_count += 1
+                continue
+            penalty_event_ids.append(result.penalty_event.id)
+        return ProcessDueInactivityPenaltiesResult(
+            scanned_targets=len(targets),
+            applied_count=len(penalty_event_ids),
+            skipped_count=skipped_count,
+            penalty_event_ids=tuple(penalty_event_ids),
+        )
+
+    def waive_penalty(
+        self,
+        command: WaivePenaltyCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> WaivePenaltyResult:
+        def operation(active_uow: UnitOfWork) -> WaivePenaltyResult:
+            penalty_event = self._penalty_event_store.get(
+                active_uow,
+                command.penalty_event_id,
+                for_update=True,
+            )
+            if penalty_event is None:
+                raise PenaltyEventNotFoundError(f"Penalty event {command.penalty_event_id} was not found.")
+            if penalty_event.waived_at is not None:
+                raise PenaltyAlreadyWaivedError(
+                    f"Penalty event {command.penalty_event_id} has already been waived."
+                )
+            updated_event = self._penalty_event_store.waive(
+                active_uow,
+                penalty_event_id=command.penalty_event_id,
+                waived_at=command.waived_at,
+                waive_reason=command.reason,
+            )
+            reliability_delta = self._extract_reliability_delta(updated_event)
+            if reliability_delta != 0:
+                self._reliability_service.apply_delta(
+                    ApplyReliabilityDeltaCommand(
+                        master_profile_id=updated_event.master_profile_id,
+                        source_type="penalty_waiver",
+                        source_id=str(updated_event.id),
+                        delta=-reliability_delta,
+                        note=updated_event.rule_code,
+                        recorded_at=command.waived_at,
+                        actor_type=command.actor_type,
+                        actor_ref=command.actor_ref,
+                    ),
+                    uow=active_uow,
+                )
+            payload = {"reason": command.reason}
+            if command.event_payload:
+                payload.update(dict(command.event_payload))
+            self._write_audit(
+                active_uow,
+                event_name="penalty.waived",
+                aggregate_id=updated_event.id,
+                actor_type=command.actor_type,
+                actor_ref=command.actor_ref,
+                payload=payload,
+            )
+            return WaivePenaltyResult(penalty_event=updated_event)
+
+        return self._run_in_uow(uow, operation)
+
     def _resolve_rule(self, active_uow: UnitOfWork, rule_code: str) -> ResolvedPenaltyRule:
         stored_rule = self._rule_store.get_by_code(active_uow, rule_code)
         if stored_rule is None:
             raise PenaltyRuleNotFoundError(f"Penalty rule {rule_code} was not found.")
+        return resolve_penalty_rule(self._as_rule_record(stored_rule))
+
+    def _resolve_single_inactivity_rule(self, active_uow: UnitOfWork) -> ResolvedPenaltyRule:
+        stored_rule = self._rule_store.get_single_active_inactivity_rule(active_uow)
         return resolve_penalty_rule(self._as_rule_record(stored_rule))
 
     def _as_rule_record(self, stored_rule: PenaltyRuleSnapshot) -> PenaltyRuleRecord:
@@ -317,6 +425,15 @@ class PenaltiesService:
             uow=active_uow,
         )
 
+    @staticmethod
+    def _extract_reliability_delta(penalty_event: PenaltyEventSnapshot) -> int:
+        if penalty_event.rule_snapshot_json is None:
+            return 0
+        raw_delta = penalty_event.rule_snapshot_json.get("reliability_delta")
+        if raw_delta in (None, ""):
+            return 0
+        return int(raw_delta)
+
     def _write_audit(
         self,
         active_uow: UnitOfWork,
@@ -341,6 +458,10 @@ class PenaltiesService:
         if uow is not None:
             return operation(uow)
         with self._uow_factory() as managed_uow:
-            result = operation(managed_uow)
+            try:
+                result = operation(managed_uow)
+            except Exception:
+                managed_uow.rollback()
+                raise
             managed_uow.commit()
             return result

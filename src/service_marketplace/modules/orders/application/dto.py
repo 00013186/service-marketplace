@@ -115,6 +115,15 @@ class CompleteOrderCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ExpireOrderCommand:
+    order_id: UUID
+    expired_at: datetime
+    actor_type: str = "system"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ReopenAfterRevocationCommand:
     order_id: UUID
     reopened_at: datetime
@@ -129,6 +138,25 @@ class CancelOrderCommand:
     canceled_at: datetime
     reason: str
     actor_type: str
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ForceCancelOrderCommand:
+    order_id: UUID
+    canceled_at: datetime
+    reason: str
+    actor_type: str = "admin"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ForceReopenOrderCommand:
+    order_id: UUID
+    reopened_at: datetime
+    actor_type: str = "admin"
     actor_ref: str | None = None
     event_payload: Mapping[str, Any] | None = None
 

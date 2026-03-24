@@ -65,6 +65,15 @@ class EditReviewCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ModerateReviewCommand:
+    review_id: UUID
+    target_status: ReviewModerationStatus
+    actor_type: str = "admin"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class RebuildPublicRatingCommand:
     master_profile_id: UUID
     occurred_at: datetime | None = None
@@ -81,6 +90,13 @@ class ReviewMutationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewModerationResult:
+    review: ReviewSnapshot
+    version: ReviewHistorySnapshot
+    public_rating: PublicRatingAggregateResult
+
+
+@dataclass(frozen=True, slots=True)
 class RebuildPublicRatingResult:
     public_rating: PublicRatingAggregateResult
     recalculated_at: datetime
@@ -89,5 +105,8 @@ class RebuildPublicRatingResult:
 @dataclass(frozen=True, slots=True)
 class OutboundReviewEvent:
     event_type: str
+    aggregate_type: str
+    channel: str
+    recipient_ref: str
     aggregate_id: UUID
     payload: Mapping[str, Any] = field(default_factory=dict)

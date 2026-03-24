@@ -32,7 +32,19 @@ class ReviewHistoryStorePort(Protocol):
     def add(self, uow: UnitOfWork, review_history: ReviewHistorySnapshot) -> None:
         ...
 
+    def get_latest_for_review(
+        self,
+        uow: UnitOfWork | None,
+        review_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> ReviewHistorySnapshot | None:
+        ...
+
     def list_for_master(self, uow: UnitOfWork | None, master_profile_id: UUID) -> tuple[ReviewHistorySnapshot, ...]:
+        ...
+
+    def save(self, uow: UnitOfWork, review_history: ReviewHistorySnapshot) -> None:
         ...
 
 

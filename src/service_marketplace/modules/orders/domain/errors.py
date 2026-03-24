@@ -1,4 +1,4 @@
-﻿"""Order-specific domain errors."""
+"""Order-specific domain errors."""
 
 from __future__ import annotations
 
@@ -23,3 +23,7 @@ class InvalidOrderStateError(OrderError):
 
 class OrderMasterMismatchError(ValidationError):
     """Raised when a master action does not match the assigned order owner."""
+
+
+class InvalidAdminOrderOverrideError(OrderError):
+    """Raised when an explicit admin override is not allowed for the current order state."""

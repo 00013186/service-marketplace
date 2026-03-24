@@ -1,4 +1,4 @@
-﻿"""Dispatch-specific domain errors."""
+"""Dispatch-specific domain errors."""
 
 from __future__ import annotations
 
@@ -27,3 +27,11 @@ class MasterNotEligibleError(ValidationError):
 
 class AssignmentNotFoundError(NotFoundError):
     """Raised when an active assignment cannot be found."""
+
+
+class DispatchPolicyNotFoundError(NotFoundError):
+    """Raised when a required dispatch policy is not configured."""
+
+
+class InvalidOfferExpiryPolicyError(ValidationError):
+    """Raised when the configured offer-expiry policy is invalid."""

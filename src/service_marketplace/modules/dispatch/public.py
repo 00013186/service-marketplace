@@ -1,4 +1,4 @@
-﻿"""Public dispatch service contracts for cross-module use."""
+"""Public dispatch service contracts for cross-module use."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from service_marketplace.modules.dispatch.application.dto import (
     DispatchBatchCommand,
     DispatchBatchResult,
     OrderAssignmentSnapshot,
+    ProcessDueOfferExpiriesCommand,
+    ProcessDueOfferExpiriesResult,
     RevokeAssignmentCommand,
     RevokeAssignmentResult,
 )
@@ -32,6 +34,14 @@ class DispatchPublicService(Protocol):
         *,
         uow: UnitOfWork | None = None,
     ) -> DispatchBatchResult:
+        ...
+
+    def process_due_offer_expiries(
+        self,
+        command: ProcessDueOfferExpiriesCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> ProcessDueOfferExpiriesResult:
         ...
 
     def get_active_assignment(

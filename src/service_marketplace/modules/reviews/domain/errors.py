@@ -27,3 +27,11 @@ class ReviewClientMismatchError(StateConflictError):
 
 class ReviewEditWindowExpiredError(StateConflictError):
     """Raised when the 24-hour review edit window has expired."""
+
+
+class ReviewModerationStateError(StateConflictError):
+    """Raised when a review moderation transition is invalid."""
+
+
+class ReviewLatestVersionMismatchError(StateConflictError):
+    """Raised when the stored latest review version cannot be moderated safely."""

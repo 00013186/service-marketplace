@@ -1,9 +1,9 @@
 # AGENTS.md
 
 ## Phase Status
-- Current status: Phase 4.5 adapter/composition bridge only.
-- Allowed in Phase 4.5: minimal outbound DTO contract correction (`aggregate_type`, `channel`, `recipient_ref`), SQLAlchemy unit-of-work adapter/factory, minimal `audit_events` schema correction, concrete audit/outbound persistence adapters, concrete orders/dispatch persistence adapters, and centralized service construction in `app/wiring.py`.
-- Not allowed in Phase 4.5: Telegram handlers, webhook routing, polling, Celery tasks, scheduled scanners, notification delivery workers, admin tools, tests, or Phase 5+ transport work.
+- Current status: Phase 8 hardening and verification only.
+- Allowed in Phase 8: test foundation, contract and boundary verification, worker idempotency checks, Telegram transport-thin verification, admin auditability verification, minimal smoke checks, and developer run/check alignment.
+- Not allowed in Phase 8: new product features, admin UI or transport, new Telegram flows, new business workflows, new migrations, or new persistence-model changes.
 
 ## Source Of Truth
 Read and follow these documents in this order:
@@ -17,6 +17,11 @@ Read and follow these documents in this order:
 8. The approved Phase 3 contract for orders, dispatch, and fulfillment service foundations.
 9. The approved Phase 4 contract for reviews, reliability, and penalties service foundations.
 10. The approved Phase 4.5 adapter/composition bridge contract, including the minimal outbound DTO correction.
+11. The approved Phase 4.6 deadline-source bridge contract.
+12. The approved Phase 5 contract for Telegram transport integration.
+13. The approved Phase 6 contract for background execution.
+14. The approved Phase 7 contract for admin and operational tooling.
+15. The approved Phase 8 contract for test foundation, hardening, and verification.
 
 ## Non-Negotiable Rules
 - Keep the project as a modular monolith.
@@ -34,15 +39,10 @@ Read and follow these documents in this order:
 - Do not import another module's `persistence`, `domain`, `transport`, or ORM models.
 - `admin` orchestrates other modules and does not bypass their write rules.
 
-## Phase 4.5 Stop Rule
-Stop before Phase 5 begins. Do not add:
-- Telegram webhook or callback handlers
-- Telegram transport files
-- `app/http.py` Telegram wiring
-- polling mode
-- Celery tasks or schedules
-- scheduled inactivity scanners
-- notification delivery logic
-- admin tools or admin UI
-- tests
-- new migrations or persistence-model changes except the approved `audit_events` correction
+## Phase 8 Stop Rule
+Stop when Phase 8 hardening is complete. Do not add:
+- new product or admin transport features
+- new Telegram handler flows
+- new business workflows
+- new migrations or persistence-model changes
+- speculative post-MVP expansion work

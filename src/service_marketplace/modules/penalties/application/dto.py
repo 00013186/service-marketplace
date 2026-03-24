@@ -39,6 +39,14 @@ class PenaltyEventSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class DueInactivityTargetSnapshot:
+    order_id: UUID
+    assignment_id: UUID
+    master_profile_id: UUID
+    next_master_action_due_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvePenaltyRuleCommand:
     rule_code: str
 
@@ -46,6 +54,16 @@ class ResolvePenaltyRuleCommand:
 @dataclass(frozen=True, slots=True)
 class ResolvePenaltyRuleResult:
     resolved_rule: ResolvedPenaltyRule
+
+
+@dataclass(frozen=True, slots=True)
+class ResolveAssignmentDeadlineCommand:
+    accepted_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ResolveAssignmentDeadlineResult:
+    next_master_action_due_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +86,6 @@ class ApplyPenaltyResult:
 
 @dataclass(frozen=True, slots=True)
 class ApplyInactivityPenaltyCommand:
-    rule_code: str
     order_id: UUID
     assignment_id: UUID
     applied_at: datetime
@@ -85,7 +102,42 @@ class ApplyInactivityPenaltyResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ProcessDueInactivityPenaltiesCommand:
+    processed_at: datetime | None = None
+    limit: int = 50
+    actor_type: str = "system"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessDueInactivityPenaltiesResult:
+    scanned_targets: int
+    applied_count: int
+    skipped_count: int
+    penalty_event_ids: tuple[UUID, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class WaivePenaltyCommand:
+    penalty_event_id: UUID
+    waived_at: datetime
+    reason: str
+    actor_type: str = "admin"
+    actor_ref: str | None = None
+    event_payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaivePenaltyResult:
+    penalty_event: PenaltyEventSnapshot
+
+
+@dataclass(frozen=True, slots=True)
 class OutboundPenaltyEvent:
     event_type: str
+    aggregate_type: str
+    channel: str
+    recipient_ref: str
     aggregate_id: UUID
     payload: Mapping[str, Any] = field(default_factory=dict)

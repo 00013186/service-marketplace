@@ -3,9 +3,15 @@
 Telegram-based service marketplace backend for a locked MVP built as a modular monolith.
 
 ## Current Status
-- Phase 4.5 only: adapter/composition bridge for executable orders, dispatch, and fulfillment services.
-- Minimal contract alignment in this phase: outbound event DTOs now include `aggregate_type`, `channel`, and `recipient_ref` so valid `outbound_events` rows can be persisted.
-- No Telegram handlers, webhook routing, Celery tasks, scheduled inactivity scanners, admin tools, notification delivery logic, or tests exist yet.
+- Phase 8 only: test foundation, hardening, and MVP verification.
+- Admin/ops tooling, background execution, and webhook-only Telegram transport remain in place.
+- No new feature, admin transport/UI, or schema work is being added in this phase.
+
+## Local Verification
+- `pytest tests/unit tests/architecture`
+- `pytest -m integration`
+- `pytest -m smoke`
+- `ruff check src tests`
 
 ## Stack
 - Python

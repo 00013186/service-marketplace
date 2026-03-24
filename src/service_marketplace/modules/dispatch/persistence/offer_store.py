@@ -8,9 +8,11 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, sessionmaker
 
+from service_marketplace.db import model_registry as _model_registry  # noqa: F401
+from service_marketplace.db.base import Base
 from service_marketplace.db.sqlalchemy_uow import require_session
 from service_marketplace.db.uow import UnitOfWork
-from service_marketplace.modules.dispatch.application.dto import OfferCreation, OrderOfferSnapshot
+from service_marketplace.modules.dispatch.application.dto import DueOfferBatchSnapshot, OfferCreation, OrderOfferSnapshot
 from service_marketplace.modules.dispatch.domain.enums import OrderOfferStatus
 from service_marketplace.modules.dispatch.domain.errors import OfferNotAvailableError
 from service_marketplace.modules.dispatch.persistence.models import OrderOffer
@@ -19,6 +21,7 @@ from service_marketplace.modules.dispatch.persistence.models import OrderOffer
 class SqlAlchemyOfferStore:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+        self._order_offers = Base.metadata.tables["order_offers"]
 
     def list_master_ids_for_order(self, uow: UnitOfWork | None, order_id: UUID) -> frozenset[UUID]:
         stmt = sa.select(OrderOffer.master_profile_id).where(OrderOffer.order_id == order_id)
@@ -100,6 +103,69 @@ class SqlAlchemyOfferStore:
             entity.status = closed_status
             if entity.responded_at is None:
                 entity.responded_at = closed_at
+
+    def list_due_batches(
+        self,
+        uow: UnitOfWork | None,
+        *,
+        due_before: datetime,
+        limit: int,
+    ) -> tuple[DueOfferBatchSnapshot, ...]:
+        stmt = (
+            sa.select(
+                self._order_offers.c.order_id,
+                self._order_offers.c.dispatch_batch_no,
+                sa.func.min(self._order_offers.c.expires_at).label("expires_at"),
+            )
+            .where(
+                self._order_offers.c.status == OrderOfferStatus.PENDING.value,
+                self._order_offers.c.expires_at <= due_before,
+            )
+            .group_by(self._order_offers.c.order_id, self._order_offers.c.dispatch_batch_no)
+            .order_by(sa.func.min(self._order_offers.c.expires_at), self._order_offers.c.order_id)
+            .limit(limit)
+        )
+        if uow is None:
+            with self._session_factory() as session:
+                rows = session.execute(stmt).mappings().all()
+        else:
+            rows = require_session(uow).execute(stmt).mappings().all()
+        return tuple(
+            DueOfferBatchSnapshot(
+                order_id=row["order_id"],
+                dispatch_batch_no=row["dispatch_batch_no"],
+                expires_at=row["expires_at"],
+            )
+            for row in rows
+        )
+
+    def expire_due_batch(
+        self,
+        uow: UnitOfWork,
+        *,
+        order_id: UUID,
+        dispatch_batch_no: int,
+        due_before: datetime,
+        expired_at: datetime,
+    ) -> tuple[OrderOfferSnapshot, ...]:
+        session = require_session(uow)
+        stmt = (
+            sa.select(OrderOffer)
+            .where(
+                OrderOffer.order_id == order_id,
+                OrderOffer.dispatch_batch_no == dispatch_batch_no,
+                OrderOffer.status == OrderOfferStatus.PENDING,
+                OrderOffer.expires_at <= due_before,
+            )
+            .with_for_update()
+        )
+        entities = session.execute(stmt).scalars().all()
+        for entity in entities:
+            entity.status = OrderOfferStatus.EXPIRED
+            if entity.responded_at is None:
+                entity.responded_at = expired_at
+        session.flush()
+        return tuple(_to_snapshot(entity) for entity in entities)
 
 
 def _to_snapshot(entity: OrderOffer) -> OrderOfferSnapshot:

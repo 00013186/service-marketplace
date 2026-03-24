@@ -10,8 +10,14 @@ from service_marketplace.modules.penalties.application.dto import (
     ApplyInactivityPenaltyResult,
     ApplyPenaltyCommand,
     ApplyPenaltyResult,
+    ProcessDueInactivityPenaltiesCommand,
+    ProcessDueInactivityPenaltiesResult,
+    ResolveAssignmentDeadlineCommand,
+    ResolveAssignmentDeadlineResult,
     ResolvePenaltyRuleCommand,
     ResolvePenaltyRuleResult,
+    WaivePenaltyCommand,
+    WaivePenaltyResult,
 )
 
 
@@ -38,4 +44,28 @@ class PenaltiesPublicService(Protocol):
         *,
         uow: UnitOfWork | None = None,
     ) -> ApplyInactivityPenaltyResult:
+        ...
+
+    def process_due_inactivity_penalties(
+        self,
+        command: ProcessDueInactivityPenaltiesCommand,
+    ) -> ProcessDueInactivityPenaltiesResult:
+        ...
+
+    def waive_penalty(
+        self,
+        command: WaivePenaltyCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> WaivePenaltyResult:
+        ...
+
+
+class PenaltyDeadlinePublicService(Protocol):
+    def resolve_assignment_deadline(
+        self,
+        command: ResolveAssignmentDeadlineCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> ResolveAssignmentDeadlineResult:
         ...

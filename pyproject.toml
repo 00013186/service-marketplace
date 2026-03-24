@@ -1,4 +1,4 @@
-﻿[build-system]
+[build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
@@ -12,10 +12,33 @@ dependencies = [
     "SQLAlchemy>=2.0,<3.0",
     "alembic>=1.13,<2.0",
     "psycopg[binary]>=3.1,<4.0",
+    "celery>=5.4,<6.0",
+    "fastapi>=0.115,<1.0",
+    "httpx>=0.27,<1.0",
+    "redis>=5.0,<6.0",
 ]
 
 [project.optional-dependencies]
-dev = []
+dev = [
+    "pytest>=8.3,<9.0",
+    "ruff>=0.11,<1.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+markers = [
+    "architecture: boundary and thinness verification checks",
+    "integration: database-backed adapter and wiring verification",
+    "smoke: minimal runnable entrypoint checks",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

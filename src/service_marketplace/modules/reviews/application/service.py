@@ -10,11 +10,13 @@ from service_marketplace.common.clock import Clock, SystemClock
 from service_marketplace.db.uow import UnitOfWork
 from service_marketplace.modules.reviews.application.dto import (
     EditReviewCommand,
+    ModerateReviewCommand,
     OutboundReviewEvent,
     PublicRatingAggregateResult,
     RebuildPublicRatingCommand,
     RebuildPublicRatingResult,
     ReviewHistorySnapshot,
+    ReviewModerationResult,
     ReviewMutationResult,
     ReviewSnapshot,
     SubmitReviewCommand,
@@ -29,9 +31,9 @@ from service_marketplace.modules.reviews.application.ports import (
     ReviewsUnitOfWorkFactory,
 )
 from service_marketplace.modules.reviews.domain.enums import ReviewModerationStatus
-from service_marketplace.modules.reviews.domain.errors import ReviewNotFoundError
+from service_marketplace.modules.reviews.domain.errors import ReviewLatestVersionMismatchError, ReviewNotFoundError
+from service_marketplace.modules.reviews.domain.moderation_policy import assert_moderation_transition_allowed
 from service_marketplace.modules.reviews.domain.rating_aggregation import (
-    PublicRatingAggregate,
     RatingInputVersion,
     build_public_rating_aggregate,
     latest_approved_versions,
@@ -121,6 +123,9 @@ class ReviewsService:
                 active_uow,
                 OutboundReviewEvent(
                     event_type="review.submitted",
+                    aggregate_type="review",
+                    channel="telegram",
+                    recipient_ref=f"master_profile:{review.master_profile_id}",
                     aggregate_id=review.id,
                     payload={"order_id": str(review.order_id), "master_profile_id": str(review.master_profile_id)},
                 ),
@@ -171,11 +176,56 @@ class ReviewsService:
                 active_uow,
                 OutboundReviewEvent(
                     event_type="review.edited",
+                    aggregate_type="review",
+                    channel="telegram",
+                    recipient_ref=f"master_profile:{updated_review.master_profile_id}",
                     aggregate_id=updated_review.id,
                     payload={"review_id": str(updated_review.id), "master_profile_id": str(updated_review.master_profile_id)},
                 ),
             )
             return ReviewMutationResult(review=updated_review, version=review_version, public_rating=public_rating)
+
+        return self._run_in_uow(uow, operation)
+
+    def moderate_review(
+        self,
+        command: ModerateReviewCommand,
+        *,
+        uow: UnitOfWork | None = None,
+    ) -> ReviewModerationResult:
+        def operation(active_uow: UnitOfWork) -> ReviewModerationResult:
+            review = self._review_store.get(active_uow, command.review_id, for_update=True)
+            if review is None:
+                raise ReviewNotFoundError(f"Review {command.review_id} was not found.")
+            latest_version = self._review_history_store.get_latest_for_review(
+                active_uow,
+                command.review_id,
+                for_update=True,
+            )
+            if latest_version is None or latest_version.version_no != review.latest_version_no:
+                raise ReviewLatestVersionMismatchError(
+                    f"Review {command.review_id} latest version could not be resolved for moderation."
+                )
+            assert_moderation_transition_allowed(latest_version.moderation_status, command.target_status)
+            updated_version = replace(latest_version, moderation_status=command.target_status)
+            self._review_history_store.save(active_uow, updated_version)
+            public_rating = self._rebuild_public_rating(active_uow, review.master_profile_id)
+            payload = {"target_status": command.target_status.value}
+            if command.event_payload:
+                payload.update(dict(command.event_payload))
+            self._write_audit(
+                active_uow,
+                event_name="review.moderated",
+                aggregate_id=review.id,
+                actor_type=command.actor_type,
+                actor_ref=command.actor_ref,
+                payload=payload,
+            )
+            return ReviewModerationResult(
+                review=review,
+                version=updated_version,
+                public_rating=public_rating,
+            )
 
         return self._run_in_uow(uow, operation)
 
@@ -249,6 +299,10 @@ class ReviewsService:
         if uow is not None:
             return operation(uow)
         with self._uow_factory() as managed_uow:
-            result = operation(managed_uow)
+            try:
+                result = operation(managed_uow)
+            except Exception:
+                managed_uow.rollback()
+                raise
             managed_uow.commit()
             return result

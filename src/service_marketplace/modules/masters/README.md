@@ -1,4 +1,4 @@
-﻿# masters
+# masters
 
 - Responsibility: master profile, lifecycle, availability, exact eligibility, and denormalized public rating and reliability.
 - Owned entities in Phase 2: `master_profiles`, `master_categories`, `master_service_areas`
@@ -6,4 +6,4 @@
 - Allowed dependencies: `catalog`, `audit`
 - Forbidden dependencies: feature persistence outside this module
 - Planned subdirectories: `application/`, `domain/`, `persistence/`, `queries/`
-- Phase 2 status: persistence foundation only, no services yet
+- Phase 7 status: executable lifecycle service and public contract for admin-driven approve/reject/suspend/reactivate actions; no transport yet

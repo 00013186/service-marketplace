@@ -5,4 +5,4 @@
 - Allowed dependencies: `identity`, `catalog`, `audit`
 - Forbidden dependencies: direct mutation of other modules' tables
 - Planned subdirectories: `application/`, `domain/`, `persistence/`, `queries/`
-- Phase 4.5 status: domain/application/public foundation plus concrete persistence adapters for executable service construction; no transport or jobs yet
+- Phase 7 status: executable lifecycle service plus explicit admin override entrypoints for force-cancel and force-reopen; no admin transport or UI yet

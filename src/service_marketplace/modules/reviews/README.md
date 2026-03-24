@@ -5,4 +5,4 @@
 - Allowed dependencies: `orders`, `masters`, `audit`, `notifications`
 - Forbidden dependencies: direct mutation of `master_profiles`
 - Planned subdirectories: `application/`, `domain/`, `persistence/`, `queries/`
-- Phase 4 status: service foundation only, no transport, jobs, or admin moderation workflow yet
+- Phase 7 status: executable review persistence plus moderation workflow and public-rating rebuild; no transport or admin UI yet
